@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Global Earthquake ETL &amp; Map</title>
+  <link rel="stylesheet" href="https://unpkg.com" />
+  <style>
+    :root { color-scheme: dark; font-family: system-ui, -apple-system, sans-serif; }
+    body { margin: 0; background: #0f172a; color: #e2e8f0; display: flex; flex-direction: column; height: 100dvh; }
+    header { padding: 12px 14px; background: #1e293b; border-bottom: 1px solid #334155; }
+    h1 { margin: 0 0 8px; font-size: 16px; }
+    .controls { display: flex; gap: 8px; align-items: center; }
+    select, button { background: #0f172a; color: #e2e8f0; border: 1px solid #475569; border-radius: 6px; padding: 6px 10px; font-size: 13px; }
+    button { background: #2563eb; border-color: #2563eb; font-weight: 600; }
+    #stats { margin-top: 8px; font-size: 12px; color: #cbd5e1; }
+    #map { flex: 1; width: 100%; min-height: 360px; background: #0b1220; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Global Earthquake ETL &amp; Map</h1>
+    <div class="controls">
+      <select id="feed">
+        <option value="2.5_week.geojson">Past 7 Days (M2.5+)</option>
+        <option value="all_day.geojson">Past 24 Hours (All)</option>
+        <option value="4.5_month.geojson">Past 30 Days (M4.5+)</option>
+      </select>
+      <button id="refresh" type="button">Run ETL</button>
+    </div>
+    <div id="stats">Ready</div>
+  </header>
+  <main id="map"></main>
+
+  <script src="https://unpkg.com"></script>
+  <script>
+    const BASE = "https://usgs.gov";
+    const statsEl = document.getElementById("stats");
+
+    window.addEventListener("error", (e) => {
+      statsEl.textContent = "JS error: " + e.message;
+    });
+
+    if (typeof L === "undefined") {
+      statsEl.textContent = "Blocked: Leaflet failed to load from unpkg.com";
+    } else {
+      const map = L.map("map", { worldCopyJump: true }).setView([15, 0], 2);
+      L.tileLayer("https://openstreetmap.org{z}/{x}/{y}.png", {
+        maxZoom: 19,
+        attribution: "&copy; OpenStreetMap | Data: USGS"
+      }).addTo(map);
+      const layer = L.layerGroup().addTo(map);
+
+      async function runETL() {
+        const feedFile = document.getElementById("feed").value;
+        statsEl.textContent = "Fetching " + feedFile + "...";
+        try {
+          const res = await fetch(BASE + feedFile);
+          if (!res.ok) throw new Error("HTTP " + res.status);
+          const payload = await res.json();
+          const raw = Array.isArray(payload.features) ? payload.features : [];
+          const seen = new Set();
+          let loaded = 0;
+          let dropped = 0;
+
+          layer.clearLayers();
+          for (const f of raw) {
+            const p = f.properties || {};
+            const c = f.geometry && f.geometry.coordinates;
+            if (!f.id || seen.has(f.id) || p.type !== "earthquake" || !Number.isFinite(p.mag) || !Array.isArray(c) || c.length < 2) {
+              dropped += 1;
+              continue;
+            }
+            seen.add(f.id);
+            loaded += 1;
+            const depth = Number.isFinite(c[2]) ? c[2] : 0;
+            const color = depth < 70 ? "#38bdf8" : depth < 300 ? "#facc15" : "#f87171";
+            L.circleMarker([c[1], c[0]], {
+              radius: Math.max(4, p.mag * 2.4),
+              color,
+              weight: 1,
+              fillOpacity: 0.55
+            })
+              .bindPopup("M" + p.mag.toFixed(1) + " — " + (p.place || "Unknown"))
+              .addTo(layer);
+          }
+          map.invalidateSize();
+          statsEl.textContent = "Raw: " + raw.length + " | Loaded: " + loaded + " | Dropped: " + dropped;
+        } catch (err) {
+          statsEl.textContent = "Fetch error: " + err.message;
+        }
+      }
+
+      document.getElementById("refresh").addEventListener("click", runETL);
+      document.getElementById("feed").addEventListener("change", runETL);
+      runETL();
+    }
+  </script>
+</body>
+</html>
