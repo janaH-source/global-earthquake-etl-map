@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Global Earthquake Map</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl.css">
+  <script src="https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+  <style>
+    body { margin: 0; font-family: system-ui, sans-serif; }
+    #map { position: fixed; inset: 0; }
+    #panel { position: fixed; top: 10px; left: 10px; right: 60px; max-width: 320px;
+             background: #fff; color: #222; padding: 10px; border-radius: 8px;
+             box-shadow: 0 2px 8px #0004; }
+    #panel h1 { font-size: 16px; margin: 0 0 6px; }
+    select { font-size: 16px; }
+  </style>
+</head>
+<body>
+  <div id="map"></div>
+  <div id="panel">
+    <h1>Earthquakes, past 7 days</h1>
+    <label>Minimum magnitude
+      <select id="mag">
+        <option value="2.5">2.5</option>
+        <option value="4">4</option>
+        <option value="5">5</option>
+        <option value="6">6</option>
+      </select>
+    </label>
+    <div id="status">Loading…</div>
+  </div>
+
+  <script>
+    const FEED = 'https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/2.5_week.geojson';
+    const status = document.getElementById('status');
+    const select = document.getElementById('mag');
+
+    window.addEventListener('error', e => { status.textContent = 'Error: ' + e.message; });
+    if (!window.maplibregl) status.textContent = 'Error: the map library did not load.';
+
+    const map = new maplibregl.Map({
+      container: 'map',
+      style: 'https://tiles.openfreemap.org/styles/liberty',
+      center: [0, 20],
+      zoom: 1
+    });
+    map.addControl(new maplibregl.NavigationControl());
+    map.on('error', e => { status.textContent = 'Map error: ' + e.error.message; });
+    setTimeout(() => {
+      if (status.textContent === 'Loading…') status.textContent = 'The basemap is not loading. Send a screenshot of this.';
+    }, 15000);
+
+    map.on('load', async () => {
+      try {
+        const response = await fetch(FEED);
+        if (!response.ok) throw new Error('HTTP ' + response.status);
+        const data = await response.json();
+
+        map.addSource('quakes', { type: 'geojson', data });
+        map.addLayer({
+          id: 'quakes',
+          type: 'circle',
+          source: 'quakes',
+          paint: {
+            'circle-radius': ['interpolate', ['linear'], ['get', 'mag'], 2.5, 4, 8, 24],
+            'circle-color': ['step', ['get', 'mag'], '#f2b134', 4, '#ed553b', 6, '#8b1e3f'],
+            'circle-opacity': 0.75,
+            'circle-stroke-color': '#fff',
+            'circle-stroke-width': 1
+          }
+        });
+
+        const update = () => {
+          const min = Number(select.value);
+          map.setFilter('quakes', ['>=', ['get', 'mag'], min]);
+          const count = data.features.filter(f => f.properties.mag >= min).length;
+          status.textContent = count + ' earthquakes shown';
+        };
+        select.addEventListener('change', update);
+        update();
+
+        map.on('click', 'quakes', e => {
+          const p = e.features[0].properties;
+          new maplibregl.Popup()
+            .setLngLat(e.features[0].geometry.coordinates.slice(0, 2))
+            .setText('M ' + p.mag + ', ' + p.place + ', ' + new Date(p.time).toLocaleString())
+            .addTo(map);
+        });
+      } catch (error) {
+        status.textContent = 'Could not load earthquake data: ' + error.message;
+      }
+    });
+  </script>
+</body>
+</html>
