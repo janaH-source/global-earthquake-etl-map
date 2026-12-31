@@ -1,19 +1,43 @@
-# global-earthquake-etl-map
-Interactive map that fetches, filters, and plots live USGS earthquake data in the browser
-Global Earthquake ETL & Map
+# Global Earthquake ETL & Map
 
-A lightweight web project that pulls live earthquake data from the public USGS GeoJSON feed, cleans the records in the browser, and plots them on an interactive map.
+An interactive Leaflet map that retrieves live earthquake summary feeds from the USGS GeoJSON service and processes the returned records in the browser.
 
-What It Does
+- **Live application:** https://janah-source.github.io/global-earthquake-etl-map/
+- **Portfolio:** https://janah-source.github.io/geospatial-etl-portfolio/
 
-• Extract: Fetches live USGS earthquake summary feeds directly in the browser with no API key or backend server.
-• Transform: Filters out non-earthquake events (like quarry blasts), drops records with missing magnitudes or invalid coordinates, removes duplicate IDs, and flips GeoJSON's [longitude, latitude] order into [latitude, longitude] for mapping.
-• Load: Plots scaled markers colored by depth (shallow, intermediate, deep) and tracks Raw, Loaded, and Dropped counts to surface data-quality filtering.
+## Technologies
+JavaScript (ES6+), Fetch API, USGS GeoJSON, Leaflet 1.9.4, OpenStreetMap tiles, HTML, and CSS.
 
-Design Trade-Off
+## Browser-based ETL
 
-Running the ETL pipeline client-side keeps hosting free and setup simple via GitHub Pages, at the cost of not storing historical snapshots unless paired with a scheduled workflow later.
+### Extract
+The application requests one of three USGS summary feeds:
+- Past day, all earthquakes (`all_day`)
+- Past week, magnitude 2.5+ (`2.5_week`)
+- Past month, magnitude 4.5+ (`4.5_month`)
 
-Status
+The request is made directly from the browser; no API key or application backend is used.
 
-Repository and GitHub Pages deployment are configured under janah-source/global-earthquake-etl-map. Final map file upload is queued for desktop polish.
+### Transform and validate
+The JavaScript checks that each record:
+- Is identified by USGS as an earthquake event.
+- Has a finite numeric magnitude.
+- Has finite latitude, longitude, and depth values.
+- Has latitude and longitude within their valid geographic ranges.
+- Has an event ID that has not already been processed in the current feed.
+
+Records that fail these checks are excluded from the map.
+
+### Load and visualize
+Leaflet displays the accepted events as circle markers. Marker radius is scaled from magnitude, and marker color represents depth:
+- Shallow: under 70 km
+- Intermediate: 70–300 km
+- Deep: over 300 km
+
+Each marker has a popup with magnitude, place, depth, and event time. The interface reports Raw, Loaded, and Dropped record counts and includes feed selection, refresh, loading status, and request-error messaging.
+
+## Hosting
+The application is published as a static site on GitHub Pages. The repository currently has no custom `.github/workflows` deployment file.
+
+## Source
+See [index.html](./index.html) for the complete implementation.
