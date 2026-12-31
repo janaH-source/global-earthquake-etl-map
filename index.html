@@ -1,98 +1,109 @@
 <!DOCTYPE html>
 <html lang="en">
-
 <head>
-<meta charset="UTF-8">
+<meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-
-<title>Geospatial ETL Portfolio</title>
-
+<title>Global Earthquake ETL & Map</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <style>
-body {
-  font-family: Arial, sans-serif;
-  background-color: #eef3f8;
-  padding: 20px;
-  color: #243247;
-}
-
-header {
-  background-color: #17365d;
-  color: white;
-  padding: 30px;
-  text-align: center;
-  border-radius: 10px;
-}
-
-.project {
-  background-color: white;
-  padding: 20px;
-  margin-top: 20px;
-  border-radius: 10px;
-}
-
-a {
-  display: inline-block;
-  background-color: #1769aa;
-  color: white;
-  padding: 12px;
-  text-decoration: none;
-  border-radius: 6px;
-}
+  :root { --ink:#17242d; --paper:#f3f6f7; --line:#c8d3d8; --shallow:#e4572e; --mid:#d99a00; --deep:#2b59c3; }
+  * { box-sizing:border-box; }
+  html, body { height:100%; margin:0; }
+  body { display:flex; flex-direction:column; font:15px/1.4 system-ui,sans-serif; color:var(--ink); background:var(--paper); }
+  header, footer { display:flex; flex-wrap:wrap; gap:8px 20px; align-items:center; padding:10px 14px; }
+  header { border-bottom:1px solid var(--line); }
+  h1 { font-size:1.15rem; margin:0 auto 0 0; }
+  select, button { font:inherit; padding:6px 8px; border:1px solid var(--line); border-radius:4px; background:#fff; color:inherit; }
+  #map { flex:1; min-height:300px; }
+  .dot { display:inline-block; width:10px; height:10px; border-radius:50%; margin-right:5px; }
+  #status { width:100%; margin:0; }
 </style>
-
 </head>
-
 <body>
-
 <header>
-<h1>🌍 Geospatial ETL Portfolio</h1>
-<p>Data Engineering | GIS | Interactive Maps</p>
+  <h1>Global Earthquake ETL & Map</h1>
+  <label>Show
+    <select id="feed">
+      <option value="all_day">past day, all</option>
+      <option value="2.5_week">past week, M2.5+</option>
+      <option value="4.5_month">past month, M4.5+</option>
+    </select>
+  </label>
+  <button id="refresh" type="button">Refresh</button>
 </header>
+<main id="map" aria-label="Earthquake map"></main>
+<footer>
+  <span>Raw: <b id="raw">–</b></span>
+  <span>Loaded: <b id="loaded">–</b></span>
+  <span>Dropped: <b id="dropped">–</b></span>
+  <span><i class="dot" style="background:var(--shallow)"></i>Shallow, under 70 km</span>
+  <span><i class="dot" style="background:var(--mid)"></i>Intermediate, 70–300 km</span>
+  <span><i class="dot" style="background:var(--deep)"></i>Deep, over 300 km</span>
+  <p id="status" role="status"></p>
+</footer>
+<script>
+const $ = id => document.getElementById(id);
+const map = L.map('map', { preferCanvas: true, worldCopyJump: true }).setView([20, 0], 2);
+L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+  maxZoom: 18, attribution: '&copy; OpenStreetMap contributors | Data: USGS'
+}).addTo(map);
+const layer = L.layerGroup().addTo(map);
+const color = d => d < 70 ? '#e4572e' : d <= 300 ? '#d99a00' : '#2b59c3';
+let request = 0;
 
-<div class="project">
+async function extract(feed) {
+  const res = await fetch(`https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/${feed}.geojson`);
+  if (!res.ok) throw new Error(`USGS returned ${res.status}`);
+  return (await res.json()).features;
+}
 
-<h2>🌎 Global Earthquake ETL Map</h2>
+function transform(features) {
+  const seen = new Set();
+  return features.flatMap(f => {
+    const p = f.properties || {};
+    const [lon, lat, depth] = f.geometry?.coordinates || [];
+    const valid = p.type === 'earthquake' && Number.isFinite(p.mag) &&
+      Number.isFinite(lat) && Number.isFinite(lon) && Number.isFinite(depth) &&
+      Math.abs(lat) <= 90 && Math.abs(lon) <= 180 && !seen.has(f.id);
+    if (!valid) return [];
+    seen.add(f.id);
+    return [{ latlng: [lat, lon], depth, mag: p.mag, place: p.place || 'Unknown location', time: p.time }];
+  });
+}
 
-<p>
-Explore global earthquake activity through
-interactive geographic visualization.
-</p>
+function load(quakes) {
+  layer.clearLayers();
+  quakes.sort((a, b) => b.mag - a.mag).forEach(q => {
+    const popup = document.createElement('div');
+    popup.style.whiteSpace = 'pre-line';
+    popup.textContent = `M ${q.mag.toFixed(1)}\n${q.place}\nDepth: ${q.depth.toFixed(1)} km\n${new Date(q.time).toLocaleString()}`;
+    L.circleMarker(q.latlng, {
+      radius: Math.max(3, q.mag * 2.5), color: color(q.depth), weight: 1, fillOpacity: 0.55
+    }).bindPopup(popup).addTo(layer);
+  });
+}
 
-<a href="https://janah-source.github.io/global-earthquake-etl-map/">
-View Live Earthquake Map
-</a>
+async function run() {
+  const id = ++request;
+  $('status').textContent = 'Loading earthquakes from USGS…';
+  try {
+    const raw = await extract($('feed').value);
+    if (id !== request) return;
+    const clean = transform(raw);
+    load(clean);
+    $('raw').textContent = raw.length;
+    $('loaded').textContent = clean.length;
+    $('dropped').textContent = raw.length - clean.length;
+    $('status').textContent = `Updated ${new Date().toLocaleTimeString()}`;
+  } catch (err) {
+    if (id === request) $('status').textContent = `Couldn’t load the data (${err.message}). Press Refresh to try again.`;
+  }
+}
 
-</div>
-
-<div class="project">
-
-<h2>🌳 Parks & Transit ETL Map</h2>
-
-<p>
-Explore parks and public transit through
-interactive mapping.
-</p>
-
-<a href="https://janah-source.github.io/parks-transit-etl-map/">
-View Live Parks & Transit Map
-</a>
-
-</div>
-
-<div class="project">
-
-<h2>🗺️ Neighborhood Choropleth ETL Map</h2>
-
-<p>
-Explore neighborhood geographic patterns
-through interactive choropleth mapping.
-</p>
-
-<a href="https://janah-source.github.io/neighborhood-choropleth-etl-map/">
-View Live Neighborhood Map
-</a>
-
-</div>
-
+$('feed').addEventListener('change', run);
+$('refresh').addEventListener('click', run);
+run();
+</script>
 </body>
 </html>
